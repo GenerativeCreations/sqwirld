@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SQWIRLD — Owner console</title>
+  <!-- X-1 · The owner admin console.
+       Served ONLY at /admin/ui (server/index.js refuses the raw /admin.html path), linked from
+       nowhere in the game client or the landing page, and 404 on a world with no ADMIN_TOKEN.
+
+       The token lives in ONE module-scoped variable for the life of the tab. Never localStorage,
+       never sessionStorage, never a cookie, never a query string: this token dumps the whole
+       character store through /admin/export, so it must not survive the tab, ride in a URL, or be
+       readable by anything that later gets a foothold in origin storage. Closing the tab logs out.
+
+       No frameworks, no imports, no build step — one inline script block, nonced by the server on
+       the way out so it runs under the same script-src CSP as the game (no 'unsafe-inline'). -->
+  <style>
+    :root {
+      --bg: #160f08; --bg-2: #1d150c; --panel: rgba(37, 26, 15, 0.84);
+      --ink: #f3e7cf; --ink-soft: #cdb78f; --ink-mute: #93805d;
+      --rust: #c1694f; --accent: #74af4c; --gold: #e8b23e;
+      --line: rgba(240, 216, 160, 0.13);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(120% 90% at 50% 0%, var(--bg-2), var(--bg));
+      color: var(--ink); font: 15px/1.5 'Trebuchet MS', system-ui, sans-serif;
+      min-height: 100vh; padding: 22px 18px 60px;
+    }
+    .wrap { max-width: 940px; margin: 0 auto; }
+    header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+    h1 { font-size: 26px; letter-spacing: 0.4px; }
+    h1 .nut { filter: saturate(1.2); }
+    .sub { color: var(--ink-mute); font-size: 13px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+      padding: 16px; margin-top: 16px;
+    }
+    .card h2 { font-size: 15px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 10px; }
+    label { display: block; font-size: 13px; color: var(--ink-soft); margin-bottom: 6px; }
+    input[type=password], input[type=text] {
+      width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line);
+      background: rgba(0, 0, 0, 0.32); color: var(--ink); font: inherit;
+    }
+    input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+    button {
+      font: inherit; font-weight: 700; padding: 10px 16px; border-radius: 8px; cursor: pointer;
+      border: 1px solid var(--line); background: #2c2013; color: var(--ink); min-height: 40px;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #10240a; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+    .row > div { flex: 1 1 240px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
+    th { color: var(--ink-mute); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: rgba(116, 175, 76, 0.09); }
+    tbody tr[aria-selected=true] { background: rgba(116, 175, 76, 0.18); }
+    .tag { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; letter-spacing: 0.6px; }
+    .tag.owner { background: rgba(232, 178, 62, 0.18); color: var(--gold); }
+    .tag.dev { background: rgba(116, 175, 76, 0.18); color: var(--accent); }
+    .tag.on { background: rgba(116, 175, 76, 0.14); color: var(--accent); }
+    /* Tall enough that a small world's whole roster is on screen at once, capped so a big one
+       scrolls inside the card instead of pushing the minted-code panel off the bottom. */
+    .scroll { max-height: 62vh; overflow: auto; }
+    pre.paste {
+      white-space: pre-wrap; word-break: break-word; background: rgba(0, 0, 0, 0.38);
+      border: 1px dashed var(--line); border-radius: 8px; padding: 12px; font: 14px/1.55 ui-monospace, Menlo, monospace;
+      color: var(--ink);
+    }
+    .code { font: 700 30px/1.2 ui-monospace, Menlo, monospace; letter-spacing: 5px; color: var(--gold); }
+    .muted { color: var(--ink-mute); font-size: 13px; }
+    .warn { color: var(--rust); font-size: 13px; }
+    .ok { color: var(--accent); font-size: 13px; }
+    .hidden { display: none; }
+    ul.audit { list-style: none; font: 12.5px/1.6 ui-monospace, Menlo, monospace; color: var(--ink-soft); }
+    ul.audit li { padding: 3px 0; border-bottom: 1px solid rgba(240, 216, 160, 0.06); }
+    .stamp { color: var(--ink-mute); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1><span class="nut">🌰</span> SQWIRLD owner console</h1>
+      <span class="sub">token held in memory only · close the tab to log out</span>
+    </header>
+
+    <!-- ===== Token gate ===== -->
+    <section class="card" id="gate">
+      <h2>Admin token</h2>
+      <form id="gate-form">
+        <div class="row">
+          <div>
+            <label for="token">ADMIN_TOKEN</label>
+            <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="paste the token" />
+          </div>
+          <button class="primary" type="submit" id="unlock">Unlock</button>
+        </div>
+      </form>
+      <p class="muted" style="margin-top:10px">
+        The same token <code>/admin/export</code> uses, sent as an <code>Authorization: Bearer</code>
+        header. It is never written to storage and never appears in a URL.
+      </p>
+      <p id="gate-msg" class="warn" style="margin-top:8px"></p>
+    </section>
+
+    <!-- ===== Console ===== -->
+    <div id="console" class="hidden">
+      <section class="card">
+        <h2>Characters <span class="muted" id="char-count"></span></h2>
+        <div class="row" style="margin-bottom:10px">
+          <div>
+            <label for="filter">Filter by name</label>
+            <input id="filter" type="text" autocomplete="off" placeholder="type to narrow" />
+          </div>
+          <button type="button" id="refresh">Refresh</button>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Name</th><th>Level</th><th>Last seen</th><th>Flags</th><th></th></tr></thead>
+            <tbody id="chars"></tbody>
+          </table>
+        </div>
+        <p class="muted" style="margin-top:10px">
+          The listing is a fixed six-field projection — no password hash, salt, resume token or
+          reset-code field ever leaves the server on this route.
+        </p>
+      </section>
+
+      <section class="card hidden" id="minted">
+        <h2>Reset code for <span id="minted-name"></span></h2>
+        <p class="code" id="minted-code"></p>
+        <p class="muted" id="minted-expiry" style="margin:6px 0 12px"></p>
+        <label>Paste-ready message</label>
+        <pre class="paste" id="paste-block"></pre>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" type="button" id="copy">Copy message</button>
+          <span class="ok" id="copy-msg"></span>
+        </div>
+        <p class="muted" style="margin-top:12px">
+          Hand this to them over the channel that already proves who they are — a DM, a text, in
+          person. Deliberately not a clickable link: a name-and-code URL ends up in chat logs, link
+          previews and browser history, and anyone who sees the link can use it.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>Audit — reset issuance</h2>
+        <ul class="audit" id="audit"><li class="muted">nothing yet this run</li></ul>
+        <p class="muted" style="margin-top:8px">
+          This process's console activity. Issuer, target and expiry are recorded; the code itself
+          never is. In-game <code>/resetpass</code> issuance is logged separately to stdout.
+        </p>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+      // The public play URL players are told to visit. The console can be reached on any host
+      // (localhost during dev, the Railway domain in prod), so the message block names the address
+      // the PLAYER uses, not this page's origin. Change here if the play domain ever moves.
+      const PLAY_URL = 'play.sqwirld.com';
+
+      let token = '';       // in memory for the life of the tab, nowhere else
+      let rows = [];
+      let selected = '';
+
+      const $ = (id) => document.getElementById(id);
+      const gate = $('gate'), consoleEl = $('console');
+
+      // Every call to the server goes through here so the Bearer header can't be forgotten on one
+      // of them. A 403 means the token is wrong/expired/unset — indistinguishable by design — so we
+      // drop straight back to the gate rather than guessing.
+      async function api(path, opts = {}) {
+        const res = await fetch(path, {
+          ...opts,
+          headers: { Authorization: 'Bearer ' + token, ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
+        });
+        if (res.status === 403) { lock('That token was refused.'); throw new Error('forbidden'); }
+        let body = null;
+        try { body = await res.json(); } catch { /* non-JSON error body */ }
+        if (!res.ok) throw new Error((body && body.error) || ('HTTP ' + res.status));
+        return body;
+      }
+
+      function lock(msg) {
+        token = '';
+        rows = [];
+        selected = '';
+        consoleEl.classList.add('hidden');
+        gate.classList.remove('hidden');
+        $('minted').classList.add('hidden');
+        $('gate-msg').textContent = msg || '';
+        $('token').value = '';
+      }
+
+      const ago = (ms) => {
+        if (!ms) return 'never';
+        const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+        if (s < 90) return s + 's ago';
+        if (s < 5400) return Math.round(s / 60) + 'm ago';
+        if (s < 172800) return Math.round(s / 3600) + 'h ago';
+        return Math.round(s / 86400) + 'd ago';
+      };
+
+      // textContent everywhere, zero innerHTML with data in it: a character name is player-supplied
+      // and this page runs with the same no-'unsafe-inline' CSP the game does — keep it that way.
+      function renderChars() {
+        const needle = $('filter').value.trim().toLowerCase();
+        const shown = rows.filter((r) => !needle || r.name.toLowerCase().includes(needle));
+        const tbody = $('chars');
+        tbody.textContent = '';
+        $('char-count').textContent = shown.length === rows.length ? '(' + rows.length + ')' : '(' + shown.length + ' of ' + rows.length + ')';
+        for (const r of shown) {
+          const tr = document.createElement('tr');
+          tr.setAttribute('aria-selected', String(r.name === selected));
+          const cell = (text) => { const td = document.createElement('td'); td.textContent = text; tr.appendChild(td); return td; };
+          cell(r.name);
+          cell(String(r.level));
+          cell(ago(r.lastSeen));
+          const flags = document.createElement('td');
+          const tag = (cls, text) => { const s = document.createElement('span'); s.className = 'tag ' + cls; s.textContent = text; s.style.marginRight = '5px'; flags.appendChild(s); };
+          if (r.online) tag('on', 'online');
+          if (r.owner) tag('owner', 'owner');
+          else if (r.dev) tag('dev', 'dev');
+          tr.appendChild(flags);
+          const actions = document.createElement('td');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Reset code';
+          btn.addEventListener('click', (e) => { e.stopPropagation(); mint(r.name); });
+          actions.appendChild(btn);
+          tr.appendChild(actions);
+          tr.addEventListener('click', () => { selected = r.name; renderChars(); });
+          tbody.appendChild(tr);
+        }
+        if (!shown.length) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 5; td.className = 'muted'; td.textContent = 'no characters match';
+          tr.appendChild(td); tbody.appendChild(tr);
+        }
+      }
+
+      async function loadChars() {
+        const data = await api('/admin/characters');
+        rows = data.characters || [];
+        renderChars();
+      }
+
+      async function loadAudit() {
+        const data = await api('/admin/audit');
+        const ul = $('audit');
+        ul.textContent = '';
+        const lines = data.lines || [];
+        if (!lines.length) {
+          const li = document.createElement('li');
+          li.className = 'muted'; li.textContent = 'nothing yet this run';
+          ul.appendChild(li);
+          return;
+        }
+        for (const entry of lines) {
+          const li = document.createElement('li');
+          const stamp = document.createElement('span');
+          stamp.className = 'stamp';
+          stamp.textContent = entry.at.replace('T', ' ').slice(0, 19) + '  ';
+          li.appendChild(stamp);
+          li.appendChild(document.createTextNode(entry.line));
+          ul.appendChild(li);
+        }
+      }
+
+      // The paste-ready block. One message the owner copies whole and sends over whatever channel
+      // already identifies the player. NOT a link, on purpose.
+      function pasteMessage(name, code, expiresAt) {
+        const mins = Math.max(1, Math.round((expiresAt - Date.now()) / 60000));
+        return 'SQWIRLD reset for ' + name + ': go to ' + PLAY_URL + ' → Lost your password? → code ' + code +
+          '.\nExpires in ' + mins + ' min, single use.';
+      }
+
+      async function mint(name) {
+        selected = name;
+        $('copy-msg').textContent = '';
+        try {
+          const out = await api('/admin/reset', { method: 'POST', body: JSON.stringify({ name }) });
+          $('minted-name').textContent = out.name;
+          $('minted-code').textContent = out.code;
+          $('minted-expiry').textContent = 'Expires ' + new Date(out.expiresAt).toLocaleTimeString() + ' · single use · re-issuing replaces it.';
+          $('paste-block').textContent = pasteMessage(out.name, out.code, out.expiresAt);
+          $('minted').classList.remove('hidden');
+          $('minted').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } catch (err) {
+          if (err.message === 'forbidden') return;
+          $('minted-name').textContent = name;
+          $('minted-code').textContent = '—';
+          $('minted-expiry').textContent = '';
+          $('paste-block').textContent = err.message;
+          $('minted').classList.remove('hidden');
+        }
+        loadAudit().catch(() => {});
+        renderChars();
+      }
+
+      $('gate-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const given = $('token').value.trim();
+        if (!given) { $('gate-msg').textContent = 'Paste the token first.'; return; }
+        token = given;
+        $('unlock').disabled = true;
+        try {
+          await loadChars();
+          await loadAudit();
+          gate.classList.add('hidden');
+          consoleEl.classList.remove('hidden');
+          $('gate-msg').textContent = '';
+          $('token').value = '';
+        } catch (err) {
+          if (err.message !== 'forbidden') { token = ''; $('gate-msg').textContent = err.message; }
+        } finally {
+          $('unlock').disabled = false;
+        }
+      });
+
+      $('refresh').addEventListener('click', () => { loadChars().catch(() => {}); loadAudit().catch(() => {}); });
+      $('filter').addEventListener('input', renderChars);
+      $('copy').addEventListener('click', async () => {
+        const text = $('paste-block').textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          $('copy-msg').textContent = 'copied';
+        } catch {
+          // Clipboard API needs a secure context; on plain-HTTP LAN dev it throws. Select the
+          // block so ⌘C still works rather than leaving the button silently dead.
+          const range = document.createRange();
+          range.selectNodeContents($('paste-block'));
+          const sel = window.getSelection();
+          sel.removeAllRanges(); sel.addRange(range);
+          $('copy-msg').textContent = 'selected — press ⌘C';
+        }
+        setTimeout(() => { $('copy-msg').textContent = ''; }, 2500);
+      });
+    })();
+  </script>
+</body>
+</html>

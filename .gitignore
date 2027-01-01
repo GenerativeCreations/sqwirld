@@ -1,0 +1,15 @@
+node_modules/
+data/
+*.log
+.DS_Store
+
+!docs/codex/data/
+
+# track the documented example env (real .env stays ignored)
+!.env.example
+docs/requests/
+
+.claude/launch.json
+
+# What checks write (scripts/test-fast.mjs, the verify skill).
+output/

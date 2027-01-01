@@ -1,0 +1,11 @@
+{
+  "_comment": "THE OFFICIAL WORLD LIST (see HOSTING.md). A static JSON the client fetches, so the official tab works with no directory service in existence — and when the directory does ship, it serves THIS SHAPE at a different URL and WORLDS_OFFICIAL_URL is repointed at it, with no client change. `official` is NOT a field here: it is stamped by the list a row was read from, so nothing a stranger publishes can dress itself as ours. Live population/version are probed per row from each origin's /healthz and never authored here — an authored population is a lie by the time it is read.",
+  "worlds": [
+    {
+      "id": "the-great-oak",
+      "name": "The Great Oak",
+      "url": "https://play.sqwirld.com",
+      "region": "us-west"
+    }
+  ]
+}

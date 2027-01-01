@@ -1,0 +1,18 @@
+# Railway deployment config for SQWIRLD.
+# The game lives at the repo root, so no Root Directory setting is needed.
+# PERSISTENCE: attach a Volume to this service so squirrels survive redeploys.
+#   Volumes are NOT in the Settings tab — create one via the ⌘K command palette
+#   ("volume") or by right-clicking the project canvas, then pick this service and
+#   set a mount path (e.g. /data). Railway auto-injects RAILWAY_VOLUME_MOUNT_PATH,
+#   which the server now reads automatically — so DATA_DIR is optional (set it only
+#   to override the path). Railway injects PORT.
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+startCommand = "node server/index.js"
+healthcheckPath = "/healthz"
+healthcheckTimeout = 60
+restartPolicyType = "ON_FAILURE"
